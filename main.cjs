@@ -24,7 +24,7 @@ function readElevenKey() {
 function saveElevenKey(key) {
   if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure credential storage is unavailable. Your key was not saved.");
   const clean = String(key || "").trim();
-  if (!/^xi-[A-Za-z0-9_-]{20,}$/.test(clean)) throw new Error("That doesn't look like a valid ElevenLabs API key.");
+  if (clean.length < 20 || clean.length > 256) throw new Error("The API key length looks invalid. Please copy the full key.");
   fs.writeFileSync(elevenKeyPath, safeStorage.encryptString(clean), { mode: 0o600 });
   return true;
 }
