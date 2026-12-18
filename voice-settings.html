@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nyx Voice Studio</title>
+<style>
+:root{color-scheme:dark;font-family:Segoe UI,system-ui,sans-serif;background:#100d18;color:#f5edff}*{box-sizing:border-box}body{margin:0;padding:26px;background:radial-gradient(ellipse at 85% 0%,#38234d 0,transparent 48%),#100d18}.shell{max-width:620px;margin:auto}.eyebrow{font-size:11px;letter-spacing:.22em;color:#c39be5;text-transform:uppercase}.title{display:flex;align-items:center;gap:14px;margin:8px 0 5px}.orb{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#9b6bc2,#332044);font-size:23px;box-shadow:0 0 28px #a56bd455}h1{font-size:25px;margin:0;font-weight:650}.sub{color:#b9a8c9;font-size:13px;margin:0 0 22px}.card{background:#1a1424;border:1px solid #634a78;border-radius:15px;padding:17px;margin:13px 0;box-shadow:0 8px 24px #0003}.card h2{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#d8b9f1;margin:0 0 14px}.field{margin:12px 0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}label{display:block;color:#cdbbdc;font-size:12px;margin-bottom:6px}select,input[type=password]{width:100%;border:1px solid #715887;border-radius:9px;background:#100d18;color:#fff;padding:10px;font:inherit;font-size:13px}input[type=range]{width:100%;accent-color:#c18aff}.value{font-variant-numeric:tabular-nums;color:#e4c8ff;font-size:12px}.hint,.status{font-size:11px;color:#ad9bbd;line-height:1.5}.status{min-height:18px;margin-top:7px}.status.error{color:#ff9eaa}.status.good{color:#a8e8be}.actions{display:flex;gap:9px;margin-top:14px;flex-wrap:wrap}button{border:1px solid #a77bc5;border-radius:9px;background:#68458a;color:white;padding:9px 13px;font-weight:600;cursor:pointer}button.secondary{background:#261b33;border-color:#634a78}button:disabled{opacity:.5;cursor:wait}.toggle{display:flex;align-items:center;gap:10px;font-size:13px;color:#e8d8f5}.toggle input{accent-color:#c18aff;width:17px;height:17px}.foot{font-size:10px;color:#8f7d9f;text-align:center;margin:18px 0 4px}
+</style>
+</head>
+<body><main class="shell">
+<div class="eyebrow">Shadowmere · Desktop companion</div>
+<div class="title"><div class="orb">✧</div><h1>Nyx Voice Studio</h1></div>
+<p class="sub">A quiet place to tune Nyx's voice. This window stays still while Nyx explores your desktop.</p>
+<section class="card"><h2>Voice engine</h2>
+<div class="field"><label for="engine">Choose how Nyx speaks</label><select id="engine"><option value="system">Windows voices · Free</option><option value="elevenlabs">ElevenLabs · Online</option></select></div>
+<label class="toggle"><input id="enabled" type="checkbox"> Enable Nyx's voice</label>
+</section>
+<section class="card" id="elevenCard" hidden><h2>ElevenLabs connection</h2>
+<div class="field"><label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="Paste your key here"><div class="hint">The key is encrypted by Windows on this PC. It is never displayed again or stored in the app's source files.</div></div>
+<div class="actions"><button id="saveKey">Save &amp; verify key</button><button class="secondary" id="refresh">Refresh voices</button></div>
+<div class="status" id="apiStatus" role="status" aria-live="polite"></div>
+</section>
+<section class="card"><h2>Voice &amp; delivery</h2>
+<div class="field"><label for="voice">Voice</label><select id="voice"><option>Loading voices…</option></select></div>
+<div class="field"><div class="row"><label for="rate">Speaking speed</label><span class="value" id="rateValue">0.92×</span></div><input id="rate" type="range" min=".65" max="1.35" step=".05" value=".92"></div>
+<div class="field"><div class="row"><label for="pitch">Pitch</label><span class="value" id="pitchValue">1.22</span></div><input id="pitch" type="range" min=".7" max="1.6" step=".05" value="1.22"></div>
+<div class="field"><div class="row"><label for="volume">Volume</label><span class="value" id="volumeValue">82%</span></div><input id="volume" type="range" min=".1" max="1" step=".05" value=".82"></div>
+<div class="actions"><button id="preview">▶ Preview voice</button><button class="secondary" id="save">Save settings</button></div>
+<div class="status" id="saveStatus" role="status" aria-live="polite"></div>
+</section><p class="foot">Voice settings are saved locally and shared with Nyx immediately.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let settings={engine:"system",voiceName:"",elevenVoiceId:"",rate:.92,pitch:1.22,volume:.82},voices=[];
+function status(id,msg,error=false){$(id).textContent=msg;$(id).className="status "+(error?"error":"good")}
+function render(){ $("engine").value=settings.engine;$("rate").value=settings.rate;$("pitch").value=settings.pitch;$("volume").value=settings.volume;$("rateValue").textContent=Number(settings.rate).toFixed(2)+"×";$("pitchValue").textContent=Number(settings.pitch).toFixed(2);$("volumeValue").textContent=Math.round(settings.volume*100)+"%";$("elevenCard").hidden=settings.engine!=="elevenlabs";$("voice").value=settings.engine==="elevenlabs"?settings.elevenVoiceId:settings.voiceName;}
+function readControls(){settings={...settings,engine:$("engine").value,rate:Number($("rate").value),pitch:Number($("pitch").value),volume:Number($("volume").value)};if(settings.engine==="elevenlabs")settings.elevenVoiceId=$("voice").value;else settings.voiceName=$("voice").value;render();}
+async function persist(){readControls();try{await window.nyxDesktop.setVoiceSettings(settings);status("saveStatus","Settings saved. Nyx has the update.");}catch(e){status("saveStatus",e.message,true)}}
+function loadSystemVoices(){const all=speechSynthesis.getVoices(),english=all.filter(v=>/^en/i.test(v.lang)),list=english.length?english:all;voices=list.map(v=>({id:v.name,name:v.name+" · "+v.lang}));$("voice").innerHTML="";for(const v of voices){const o=document.createElement("option");o.value=v.id;o.textContent=v.name;$("voice").append(o)}if(settings.voiceName&&voices.some(v=>v.id===settings.voiceName))$("voice").value=settings.voiceName;else if(voices.length){const preferred=voices.find(v=>/zira|aria|jenny|samantha/i.test(v.name))||voices[0];settings.voiceName=preferred.id;$("voice").value=preferred.id;}}
+async function loadElevenVoices(){try{status("apiStatus","Loading available voices…");const data=await window.nyxDesktop.elevenLabsListVoices();voices=data;$("voice").innerHTML="";for(const v of data){const o=document.createElement("option");o.value=v.voice_id;o.textContent=v.name+ (v.category?" · "+v.category:"");$("voice").append(o)}if(data.some(v=>v.voice_id===settings.elevenVoiceId))$("voice").value=settings.elevenVoiceId;else if(data.length){settings.elevenVoiceId=data[0].voice_id;$("voice").value=data[0].voice_id}status("apiStatus",data.length+" voices loaded.");}catch(e){status("apiStatus",e.message,true)}}
+async function engineChanged(){settings.engine=$("engine").value;render();if(settings.engine==="elevenlabs"){const s=await window.nyxDesktop.elevenLabsStatus();status("apiStatus",s.configured?"Encrypted API key found on this PC.":"Add your ElevenLabs API key to begin.");if(s.configured)await loadElevenVoices();else $("voice").innerHTML="<option value=''>Save your API key first</option>";}else loadSystemVoices();await persist();}
+$("engine").addEventListener("change",engineChanged);
+["rate","pitch","volume"].forEach(id=>$(id).addEventListener("input",()=>{readControls();}));
+$("voice").addEventListener("change",persist);
+$("save").onclick=persist;
+$("enabled").onchange=async()=>{await window.nyxDesktop.setVoiceEnabled($("enabled").checked);status("saveStatus",$("enabled").checked?"Nyx's voice is enabled.":"Nyx's voice is muted.");};
+$("saveKey").onclick=async()=>{const key=$("apiKey").value.trim();if(!key){status("apiStatus","Paste your API key first.",true);return}try{$("saveKey").disabled=true;status("apiStatus","Verifying key and saving it securely…");await window.nyxDesktop.elevenLabsSaveKey(key);$("apiKey").value="";status("apiStatus","Key verified and stored encrypted on this PC.");await loadElevenVoices();}catch(e){status("apiStatus",e.message,true)}finally{$("saveKey").disabled=false}};
+$("refresh").onclick=loadElevenVoices;
+$("preview").onclick=async()=>{readControls();await persist();const sample="Hello. I'm Nyx, your little shadow dragon. How does this voice sound?";try{if(settings.engine==="elevenlabs"){const encoded=await window.nyxDesktop.elevenLabsSpeak({text:sample,voiceId:settings.elevenVoiceId});const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));const audio=new Audio(URL.createObjectURL(new Blob([bytes],{type:"audio/mpeg"})));audio.volume=settings.volume;await audio.play();}else{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(sample);u.rate=settings.rate;u.pitch=settings.pitch;u.volume=settings.volume;const v=speechSynthesis.getVoices().find(x=>x.name===settings.voiceName);if(v)u.voice=v;speechSynthesis.speak(u);}}catch(e){status("saveStatus",e.message,true)}};
+window.nyxDesktop.onVoiceSettings(s=>{settings={...settings,...s};render();});
+window.nyxDesktop.getSettings().then(async s=>{settings={...settings,...(s.voiceSettings||{})};$("enabled").checked=!!s.voiceEnabled;render();if(settings.engine==="elevenlabs"){const k=await window.nyxDesktop.elevenLabsStatus();if(k.configured)await loadElevenVoices();else $("voice").innerHTML="<option value=''>Save your API key first</option>";}else loadSystemVoices();});
+if("speechSynthesis"in window)speechSynthesis.onvoiceschanged=()=>{if(settings.engine==="system")loadSystemVoices()};
+</script></body></html>
