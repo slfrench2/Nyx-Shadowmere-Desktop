@@ -117,7 +117,7 @@ async function checkForUpdates({ silent = false } = {}) {
     if (!response.ok) throw new Error(`Update check failed (HTTP ${response.status}).`);
     const release = await response.json();
     const version = String(release.tag_name || "").replace(/^v/, "");
-    if (!/^\\d+\\.\\d+\\.\\d+$/.test(version) || release.draft || release.prerelease) throw new Error("The latest GitHub release has an invalid version or is not stable.");
+    if (!/^\d+\.\d+\.\d+$/.test(version) || release.draft || release.prerelease) throw new Error("The latest GitHub release has an invalid version or is not stable.");
     if (compareVersions(version, CURRENT_VERSION) <= 0) {
       if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: `You're running Nyx ${CURRENT_VERSION}. No update is available.` });
       return;
@@ -141,14 +141,14 @@ async function checkForUpdates({ silent = false } = {}) {
 }
 async function downloadAndInstallUpdate(release) {
   const { version, installerAsset, checksumAsset } = release;
-  if (!/^\\d+\\.\\d+\\.\\d+$/.test(version) || !installerAsset || !checksumAsset || installerAsset.size > 250 * 1024 * 1024) {
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !installerAsset || !checksumAsset || installerAsset.size > 250 * 1024 * 1024) {
     throw new Error("The GitHub release assets are incomplete or invalid.");
   }
   for (const asset of [installerAsset, checksumAsset]) if (!allowedDownloadUrl(asset.browser_download_url)) throw new Error("The release contains an untrusted download address.");
   const checksumResponse = await fetch(checksumAsset.browser_download_url);
   if (!allowedDownloadUrl(checksumResponse.url) || !checksumResponse.ok) throw new Error("Couldn't download the release checksum.");
   const checksumText = await checksumResponse.text();
-  const expected = checksumText.trim().match(/^([a-f0-9]{64})\\b/i)?.[1];
+  const expected = checksumText.trim().match(/^([a-f0-9]{64})\b/i)?.[1];
   if (!expected) throw new Error("The release checksum file is malformed.");
   const installerResponse = await fetch(installerAsset.browser_download_url);
   if (!allowedDownloadUrl(installerResponse.url) || !installerResponse.ok) throw new Error(`Installer download failed (HTTP ${installerResponse.status}).`);
