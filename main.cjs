@@ -1,5 +1,5 @@
 /* global process, __dirname, URL, setTimeout, clearTimeout, setInterval, clearInterval, fetch, console, Buffer */
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog } = require("electron");
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -14,6 +14,37 @@ const defaults = { minimizeToTray: true, showCompanionOnLaunch: true, wandering:
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsPath, "utf8")) }; } catch { return { ...defaults }; } }
 function writeSettings(patch) { const next = { ...readSettings(), ...patch }; fs.mkdirSync(path.dirname(settingsPath), { recursive: true }); fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2)); return next; }
 function normalizeVoiceSettings(value = {}) { return { voiceName: typeof value.voiceName === "string" ? value.voiceName.slice(0, 160) : "", rate: Math.min(1.35, Math.max(0.65, Number(value.rate) || 0.92)), pitch: Math.min(1.6, Math.max(0.7, Number(value.pitch) || 1.22)), volume: Math.min(1, Math.max(0.1, Number(value.volume) || 0.82)) }; }
+const elevenKeyPath = path.join(app.getPath("userData"), "elevenlabs-key.bin");
+function readElevenKey() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return "";
+    return safeStorage.decryptString(fs.readFileSync(elevenKeyPath));
+  } catch { return ""; }
+}
+function saveElevenKey(key) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows secure credential storage is unavailable. Your key was not saved.");
+  const clean = String(key || "").trim();
+  if (!/^xi-[A-Za-z0-9_-]{20,}$/.test(clean)) throw new Error("That doesn't look like a valid ElevenLabs API key.");
+  fs.writeFileSync(elevenKeyPath, safeStorage.encryptString(clean), { mode: 0o600 });
+  return true;
+}
+async function elevenRequest(pathname, options = {}) {
+  const key = readElevenKey();
+  if (!key) throw new Error("Add your ElevenLabs API key in Nyx voice settings first.");
+  const response = await fetch("https://api.elevenlabs.io" + pathname, {
+    ...options, headers: { "xi-api-key": key, ...(options.headers || {}) }
+  });
+  if (!response.ok) {
+    let detail = "";
+    try { const body = await response.json(); detail = body.detail?.message || body.detail || body.message || ""; } catch {}
+    if (response.status === 401) throw new Error("ElevenLabs rejected the API key. Check the key and its permissions.");
+    if (response.status === 402) throw new Error("ElevenLabs reports that your available credits are exhausted.");
+    if (response.status === 403) throw new Error("This API key or plan doesn't have access to that feature.");
+    if (response.status === 429) throw new Error("ElevenLabs is busy or the account has reached its request limit. Try again shortly.");
+    throw new Error(detail || `ElevenLabs request failed (HTTP ${response.status}).`);
+  }
+  return response;
+}
 function appUrl(route = "/") { const base = process.env.NYX_URL || readSettings().url || APP_URL; const parsed = new URL(base); if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") throw new Error("Nyx must load from a trusted HTTPS address."); return new URL(route, parsed).toString(); }
 function secureWindow(win, trustedOrigin) {
   win.webContents.setWindowOpenHandler(({ url }) => { try { if (new URL(url).origin !== trustedOrigin) shell.openExternal(url); } catch { /* Ignore malformed external targets. */ } return { action: "deny" }; });
@@ -159,5 +190,28 @@ ipcMain.handle("nyx:hide-companion", () => { companionWindow?.hide(); return tru
 ipcMain.handle("nyx:get-settings", () => readSettings());
 ipcMain.handle("nyx:set-voice", (_e, enabled) => { writeSettings({ voiceEnabled: !!enabled }); return true; });
 ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); companionWindow?.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
+ipcMain.handle("nyx:elevenlabs-status", () => ({ configured: !!readElevenKey(), secureStorage: safeStorage.isEncryptionAvailable() }));
+ipcMain.handle("nyx:elevenlabs-save-key", async (_e, key) => {
+  saveElevenKey(key);
+  await elevenRequest("/v1/voices");
+  return { configured: true };
+});
+ipcMain.handle("nyx:elevenlabs-list-voices", async () => {
+  const response = await elevenRequest("/v1/voices");
+  const data = await response.json();
+  return (data.voices || []).map(v => ({ voice_id: v.voice_id, name: v.name, category: v.category || "", labels: v.labels || {} }));
+});
+ipcMain.handle("nyx:elevenlabs-speak", async (_e, { text, voiceId }) => {
+  const cleanText = String(text || "").trim().slice(0, 1200);
+  const id = String(voiceId || "").trim();
+  if (!cleanText || !id || !/^[A-Za-z0-9_-]{5,80}$/.test(id)) throw new Error("Choose an ElevenLabs voice and enter some text.");
+  const response = await elevenRequest("/v1/text-to-speech/" + encodeURIComponent(id) + "?output_format=mp3_44100_128", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: cleanText, model_id: "eleven_flash_v2_5" })
+  });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return bytes.toString("base64");
+});
 app.on("before-quit", () => { isQuitting = true; stopWandering(); if (pendingInstallerPath) { const child = spawn(pendingInstallerPath, [], { detached: true, stdio: "ignore" }); child.unref(); pendingInstallerPath = null; } });
 app.on("window-all-closed", () => { /* Tray keeps Nyx available until Quit is selected. */ });
