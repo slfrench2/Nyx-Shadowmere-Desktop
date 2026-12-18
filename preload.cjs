@@ -3,6 +3,7 @@ contextBridge.exposeInMainWorld("nyxDesktop", {
   isDesktop: true,
   showCompanion: () => ipcRenderer.invoke("nyx:show-companion"),
   openMain: () => ipcRenderer.invoke("nyx:open-main"),
+  openVoiceSettings: () => ipcRenderer.invoke("nyx:open-voice-settings"),
   hideCompanion: () => ipcRenderer.invoke("nyx:hide-companion"),
   getSettings: () => ipcRenderer.invoke("nyx:get-settings"),
   setVoiceEnabled: enabled => ipcRenderer.invoke("nyx:set-voice", enabled),
