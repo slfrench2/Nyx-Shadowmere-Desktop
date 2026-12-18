@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 
 const APP_URL = process.env.NYX_URL || "https://nyx-shadowmere-c1543138.base44.app/";
-let mainWindow, companionWindow, tray, isQuitting = false, wanderTimer, moveTimer, currentMove = null, updateCheckRunning = false, pendingInstallerPath = null;
+let mainWindow, companionWindow, voiceSettingsWindow, tray, isQuitting = false, wanderTimer, moveTimer, currentMove = null, updateCheckRunning = false, pendingInstallerPath = null;
 const LATEST_RELEASE_URL = "https://api.github.com/repos/slfrench2/Nyx-Shadowmere-Desktop/releases/latest";
 const CURRENT_VERSION = require("./package.json").version;
 const settingsPath = path.join(app.getPath("userData"), "nyx-settings.json");
@@ -88,6 +88,7 @@ function beginWander() {
     if (p >= 1) { clearInterval(moveTimer); moveTimer = null; currentMove = null; companionWindow.webContents.send("nyx:flight-state", false); scheduleWander(9000 + Math.random()*17000); }
   }, 40);
 }
+function openVoiceSettings() { if (voiceSettingsWindow && !voiceSettingsWindow.isDestroyed()) { voiceSettingsWindow.show(); voiceSettingsWindow.focus(); return; } voiceSettingsWindow = new BrowserWindow({ width: 520, height: 720, minWidth: 460, minHeight: 620, backgroundColor: '#100d18', title: 'Nyx Voice Studio', autoHideMenuBar: true, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } }); voiceSettingsWindow.loadFile(path.join(__dirname, 'voice-settings.html')); voiceSettingsWindow.once('ready-to-show', () => voiceSettingsWindow && voiceSettingsWindow.show()); voiceSettingsWindow.on('closed', () => { voiceSettingsWindow = null; }); }
 function makeCompanion() {
   if (companionWindow && !companionWindow.isDestroyed()) { companionWindow.show(); companionWindow.webContents.send("nyx:say", "I'm right here!"); return; }
   const area = screen.getPrimaryDisplay().workArea;
@@ -186,10 +187,11 @@ function makeTray() {
 app.whenReady().then(() => { app.setAppUserModelId("com.shadowmere.nyx"); const s = readSettings(); app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin }); makeWindow(); makeTray(); if (s.showCompanionOnLaunch) makeCompanion(); app.on("activate", showMain); setTimeout(() => checkForUpdates({ silent: true }), 15000); });
 ipcMain.handle("nyx:show-companion", () => { makeCompanion(); return true; });
 ipcMain.handle("nyx:open-main", () => { showMain(); return true; });
+ipcMain.handle("nyx:open-voice-settings", () => { openVoiceSettings(); return true; });
 ipcMain.handle("nyx:hide-companion", () => { companionWindow?.hide(); return true; });
 ipcMain.handle("nyx:get-settings", () => readSettings());
 ipcMain.handle("nyx:set-voice", (_e, enabled) => { writeSettings({ voiceEnabled: !!enabled }); return true; });
-ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); companionWindow?.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
+ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); for (const win of [companionWindow, voiceSettingsWindow]) if (win && !win.isDestroyed()) win.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
 ipcMain.handle("nyx:elevenlabs-status", () => ({ configured: !!readElevenKey(), secureStorage: safeStorage.isEncryptionAvailable() }));
 ipcMain.handle("nyx:elevenlabs-save-key", async (_e, key) => {
   saveElevenKey(key);
@@ -213,5 +215,5 @@ ipcMain.handle("nyx:elevenlabs-speak", async (_e, { text, voiceId }) => {
   const bytes = Buffer.from(await response.arrayBuffer());
   return bytes.toString("base64");
 });
-app.on("before-quit", () => { isQuitting = true; stopWandering(); if (pendingInstallerPath) { const child = spawn(pendingInstallerPath, [], { detached: true, stdio: "ignore" }); child.unref(); pendingInstallerPath = null; } });
+app.on("before-quit", () => { isQuitting = true; voiceSettingsWindow?.destroy(); stopWandering(); if (pendingInstallerPath) { const child = spawn(pendingInstallerPath, [], { detached: true, stdio: "ignore" }); child.unref(); pendingInstallerPath = null; } });
 app.on("window-all-closed", () => { /* Tray keeps Nyx available until Quit is selected. */ });
