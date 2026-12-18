@@ -1,0 +1,48 @@
+{
+  "name": "nyx-shadowmere-desktop",
+  "version": "1.2.0",
+  "private": true,
+  "author": "Shadowmere",
+  "description": "Nyx \u00b7 Shadowmere animated Windows desktop dragon companion",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win zip",
+    "release:parts": "node create-release-parts.cjs"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.shadowmere.nyx",
+    "productName": "Nyx - Shadowmere",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "companion.html",
+      "nyx-icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "nyx-icon.ico",
+      "signExecutable": false,
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "Nyx-Shadowmere-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "allowElevation": false,
+      "shortcutName": "Nyx - Shadowmere"
+    }
+  }
+}
