@@ -25,7 +25,16 @@ function makeWindow() {
   const target = appUrl("/"); secureWindow(mainWindow, new URL(target).origin); mainWindow.loadURL(target); mainWindow.once("ready-to-show", () => mainWindow.show());
   mainWindow.on("close", e => { if (!isQuitting && readSettings().minimizeToTray) { e.preventDefault(); mainWindow.hide(); } });
 }
-function displays() { return screen.getAllDisplays().map(d => d.workArea).filter(a => a.width > 260 && a.height > 250); }
+function displays() { return screen.getAllDisplays().map(d => d.workArea).filter(a => a && [a.x,a.y,a.width,a.height].every(Number.isFinite) && a.width > 260 && a.height > 250); }
+function safeCompanionPosition(x, y, area = screen.getPrimaryDisplay().workArea) {
+  const fallbackX = Number.isFinite(area?.x) ? area.x + 12 : 12;
+  const fallbackY = Number.isFinite(area?.y) ? area.y + 12 : 12;
+  const px = Number.isFinite(x) ? Math.round(x) : fallbackX;
+  const py = Number.isFinite(y) ? Math.round(y) : fallbackY;
+  if (!companionWindow || companionWindow.isDestroyed()) return false;
+  try { companionWindow.setPosition(px, py); return true; }
+  catch (error) { console.error("Nyx companion movement:", error); stopWandering(); return false; }
+}
 function stopWandering() { clearTimeout(wanderTimer); clearInterval(moveTimer); wanderTimer = moveTimer = null; currentMove = null; companionWindow?.webContents.send("nyx:flight-state", false); }
 function scheduleWander(delay = 7000 + Math.random() * 9000) {
   clearTimeout(wanderTimer); if (!readSettings().wandering || !companionWindow || companionWindow.isDestroyed()) return;
@@ -34,16 +43,17 @@ function scheduleWander(delay = 7000 + Math.random() * 9000) {
 function beginWander() {
   if (!companionWindow || companionWindow.isDestroyed() || !readSettings().wandering) return scheduleWander();
   const areas = displays(); if (!areas.length) return scheduleWander();
-  const area = areas[Math.floor(Math.random() * areas.length)]; const [sx, sy] = companionWindow.getPosition();
-  const maxX = area.x + area.width - 350, maxY = area.y + area.height - 400;
-  const tx = Math.round(area.x + 12 + Math.random() * Math.max(1, maxX - area.x - 12));
-  const ty = Math.round(area.y + 12 + Math.random() * Math.max(1, maxY - area.y - 12));
+  const area = areas[Math.floor(Math.random() * areas.length)]; const [rawX, rawY] = companionWindow.getPosition();
+  const sx = Number.isFinite(rawX) ? rawX : area.x + 12, sy = Number.isFinite(rawY) ? rawY : area.y + 12;
+  const maxX = Math.max(area.x + 12, area.x + area.width - 350), maxY = Math.max(area.y + 12, area.y + area.height - 400);
+  const tx = Math.round(area.x + 12 + Math.random() * Math.max(0, maxX - area.x - 12));
+  const ty = Math.round(area.y + 12 + Math.random() * Math.max(0, maxY - area.y - 12));
   const duration = Math.max(2200, Math.hypot(tx - sx, ty - sy) / 95 * 1000); const start = Date.now();
   currentMove = { sx, sy, tx, ty, start, duration }; companionWindow.webContents.send("nyx:flight-state", true);
   clearInterval(moveTimer); moveTimer = setInterval(() => {
     if (!companionWindow || companionWindow.isDestroyed() || !currentMove) return stopWandering();
     const p = Math.min(1, (Date.now() - start) / duration); const ease = p < .5 ? 2*p*p : 1 - Math.pow(-2*p+2,2)/2;
-    companionWindow.setPosition(Math.round(sx + (tx-sx)*ease), Math.round(sy + (ty-sy)*ease));
+    if (!safeCompanionPosition(sx + (tx-sx)*ease, sy + (ty-sy)*ease, area)) return;
     if (p >= 1) { clearInterval(moveTimer); moveTimer = null; currentMove = null; companionWindow.webContents.send("nyx:flight-state", false); scheduleWander(9000 + Math.random()*17000); }
   }, 40);
 }
@@ -95,7 +105,7 @@ async function checkForUpdates({ silent = false } = {}) {
     await downloadAndInstallUpdate({ version, installerAsset, checksumAsset });
   } catch (error) {
     console.error("Nyx update check:", error);
-    if (!silent) dialog.showMessageBox({ type: "error", title: "Couldn't check for updates", message: "Nyx couldn't reach GitHub Releases.", detail: error.message });
+    if (!silent) dialog.showMessageBox({ type: "error", title: "Couldn't check for updates", message: "Nyx couldn't complete its GitHub Releases check.", detail: `${error.message || error}\n\nCheck that Windows Firewall or antivirus allows Nyx to access api.github.com and GitHub release downloads. You can also download updates manually from the Nyx GitHub Releases page.` });
   } finally { updateCheckRunning = false; }
 }
 async function downloadAndInstallUpdate(release) {
