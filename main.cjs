@@ -192,18 +192,19 @@ ipcMain.handle("nyx:hide-companion", () => { companionWindow?.hide(); return tru
 ipcMain.handle("nyx:get-settings", () => readSettings());
 ipcMain.handle("nyx:set-voice", (_e, enabled) => { const value = !!enabled; writeSettings({ voiceEnabled: value }); for (const win of [companionWindow, voiceSettingsWindow]) if (win && !win.isDestroyed()) win.webContents.send("nyx:voice-setting", value); return true; });
 ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); for (const win of [companionWindow, voiceSettingsWindow]) if (win && !win.isDestroyed()) win.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
-ipcMain.handle("nyx:elevenlabs-status", () => ({ configured: !!readElevenKey(), secureStorage: safeStorage.isEncryptionAvailable() }));
-ipcMain.handle("nyx:elevenlabs-save-key", async (_e, key) => {
+function requireLocalVoiceWindow(event) { const url = event.senderFrame?.url || ""; let parsed; try { parsed = new URL(url); } catch { throw new Error("Voice controls are only available in the Nyx desktop app."); } if (parsed.protocol !== "file:" || !["companion.html", "voice-settings.html"].includes(path.basename(parsed.pathname))) throw new Error("Voice controls are only available in the Nyx desktop app."); }
+ipcMain.handle("nyx:elevenlabs-status", (event) => { requireLocalVoiceWindow(event); return { configured: !!readElevenKey(), secureStorage: safeStorage.isEncryptionAvailable() }; });
+ipcMain.handle("nyx:elevenlabs-save-key", async (event, key) => {\n  requireLocalVoiceWindow(event);
   saveElevenKey(key);
   await elevenRequest("/v1/voices");
   return { configured: true };
 });
-ipcMain.handle("nyx:elevenlabs-list-voices", async () => {
+ipcMain.handle("nyx:elevenlabs-list-voices", async (event) => {\n  requireLocalVoiceWindow(event);
   const response = await elevenRequest("/v1/voices");
   const data = await response.json();
   return (data.voices || []).map(v => ({ voice_id: v.voice_id, name: v.name, category: v.category || "", labels: v.labels || {} }));
 });
-ipcMain.handle("nyx:elevenlabs-speak", async (_e, { text, voiceId }) => {
+ipcMain.handle("nyx:elevenlabs-speak", async (event, { text, voiceId }) => {\n  requireLocalVoiceWindow(event);
   const cleanText = String(text || "").trim().slice(0, 1200);
   const id = String(voiceId || "").trim();
   if (!cleanText || !id || !/^[A-Za-z0-9_-]{5,80}$/.test(id)) throw new Error("Choose an ElevenLabs voice and enter some text.");
