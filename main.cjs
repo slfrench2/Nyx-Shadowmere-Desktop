@@ -7,7 +7,7 @@ const { spawn } = require("node:child_process");
 
 const APP_URL = process.env.NYX_URL || "https://nyx-shadowmere-c1543138.base44.app/";
 let mainWindow, companionWindow, tray, isQuitting = false, wanderTimer, moveTimer, currentMove = null, updateCheckRunning = false, pendingInstallerPath = null;
-const UPDATE_MANIFEST_URL = "https://nyx-shadowmere-c1543138.base44.app/nyx-updates/latest.json";
+const LATEST_RELEASE_URL = "https://api.github.com/repos/slfrench2/Nyx-Shadowmere-Desktop/releases/latest";
 const CURRENT_VERSION = require("./package.json").version;
 const settingsPath = path.join(app.getPath("userData"), "nyx-settings.json");
 const defaults = { minimizeToTray: true, showCompanionOnLaunch: true, wandering: true, voiceEnabled: false, voiceSettings: { voiceName: "", rate: 0.92, pitch: 1.22, volume: 0.82 }, launchAtLogin: false };
@@ -62,72 +62,70 @@ function compareVersions(a, b) {
 }
 function allowedDownloadUrl(value) {
   const u = new URL(value);
-  return u.protocol === "https:" && (u.hostname === "media.base44.com" || u.hostname === "nyx-shadowmere-c1543138.base44.app");
+  return u.protocol === "https:" && ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"].includes(u.hostname);
 }
 async function checkForUpdates({ silent = false } = {}) {
   if (updateCheckRunning) return;
   updateCheckRunning = true;
   try {
-    const response = await fetch(UPDATE_MANIFEST_URL, { headers: { "cache-control": "no-cache" } });
-    if (!response.ok) throw new Error(`Update check failed (HTTP ${response.status}).`);
-    const manifest = await response.json();
-    if (!manifest || manifest.enabled === false || !/^\d+\.\d+\.\d+$/.test(manifest.version || "") || !Array.isArray(manifest.parts)) {
-      if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: "Nyx is already running the latest available version." });
+    const response = await fetch(LATEST_RELEASE_URL, { headers: { "Accept": "application/vnd.github+json", "cache-control": "no-cache" } });
+    if (response.status === 404) {
+      if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: "No desktop release has been published yet." });
       return;
     }
-    if (compareVersions(manifest.version, CURRENT_VERSION) <= 0) {
+    if (!response.ok) throw new Error(`Update check failed (HTTP ${response.status}).`);
+    const release = await response.json();
+    const version = String(release.tag_name || "").replace(/^v/, "");
+    if (!/^\\d+\\.\\d+\\.\\d+$/.test(version) || release.draft || release.prerelease) throw new Error("The latest GitHub release has an invalid version or is not stable.");
+    if (compareVersions(version, CURRENT_VERSION) <= 0) {
       if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: `You're running Nyx ${CURRENT_VERSION}. No update is available.` });
       return;
     }
+    const installerName = `Nyx-Shadowmere-Setup-${version}.exe`;
+    const installerAsset = (release.assets || []).find(a => a.name === installerName);
+    const checksumAsset = (release.assets || []).find(a => a.name === installerName + ".sha256");
+    if (!installerAsset || !checksumAsset) throw new Error("The release is missing its installer or SHA-256 checksum.");
     const answer = await dialog.showMessageBox({
       type: "info", title: "A new Nyx is waiting!",
-      message: `Nyx ${manifest.version} is available.`,
-      detail: manifest.releaseNotes || "A new version of Shadowmere is ready to install.",
+      message: `Nyx ${version} is available.`,
+      detail: release.body || "A new version of Shadowmere is ready to install.",
       buttons: ["Download and install", "Later"], defaultId: 0, cancelId: 1
     });
     if (answer.response !== 0) return;
-    await downloadAndInstallUpdate(manifest);
+    await downloadAndInstallUpdate({ version, installerAsset, checksumAsset });
   } catch (error) {
     console.error("Nyx update check:", error);
-    if (!silent) dialog.showMessageBox({ type: "error", title: "Couldn't check for updates", message: "Nyx couldn't reach the update service.", detail: error.message });
+    if (!silent) dialog.showMessageBox({ type: "error", title: "Couldn't check for updates", message: "Nyx couldn't reach GitHub Releases.", detail: error.message });
   } finally { updateCheckRunning = false; }
 }
-async function downloadAndInstallUpdate(manifest) {
-  if (!manifest.parts.length || manifest.parts.length > 20 || !/^[a-f0-9]{64}$/i.test(manifest.sha256 || "") || !/^[\w.-]+\.exe$/i.test(manifest.fileName || "")) {
-    throw new Error("The update manifest is incomplete or invalid.");
+async function downloadAndInstallUpdate(release) {
+  const { version, installerAsset, checksumAsset } = release;
+  if (!/^\\d+\\.\\d+\\.\\d+$/.test(version) || !installerAsset || !checksumAsset || installerAsset.size > 250 * 1024 * 1024) {
+    throw new Error("The GitHub release assets are incomplete or invalid.");
   }
+  for (const asset of [installerAsset, checksumAsset]) if (!allowedDownloadUrl(asset.browser_download_url)) throw new Error("The release contains an untrusted download address.");
+  const checksumResponse = await fetch(checksumAsset.browser_download_url);
+  if (!allowedDownloadUrl(checksumResponse.url) || !checksumResponse.ok) throw new Error("Couldn't download the release checksum.");
+  const checksumText = await checksumResponse.text();
+  const expected = checksumText.trim().match(/^([a-f0-9]{64})\\b/i)?.[1];
+  if (!expected) throw new Error("The release checksum file is malformed.");
+  const installerResponse = await fetch(installerAsset.browser_download_url);
+  if (!allowedDownloadUrl(installerResponse.url) || !installerResponse.ok) throw new Error(`Installer download failed (HTTP ${installerResponse.status}).`);
+  const installer = Buffer.from(await installerResponse.arrayBuffer());
+  if (installer.length !== installerAsset.size) throw new Error("The installer download failed its size check.");
+  const digest = crypto.createHash("sha256").update(installer).digest("hex");
+  if (digest.toLowerCase() !== expected.toLowerCase()) throw new Error("The installer checksum didn't match. The download was discarded.");
   const updateDir = path.join(app.getPath("temp"), "nyx-shadowmere-update");
   fs.mkdirSync(updateDir, { recursive: true });
-  const partBuffers = [];
-  let totalBytes = 0;
-  for (let i = 0; i < manifest.parts.length; i++) {
-    const part = manifest.parts[i];
-    if (!part || !allowedDownloadUrl(part.url)) throw new Error("The update contains an untrusted download address.");
-    const response = await fetch(part.url);
-    if (!allowedDownloadUrl(response.url)) throw new Error("The update download redirected to an untrusted address.");
-    if (!response.ok) throw new Error(`Download part ${i + 1} failed (HTTP ${response.status}).`);
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (part.size && buffer.length !== part.size) throw new Error(`Download part ${i + 1} failed its size check.`);
-    totalBytes += buffer.length;
-    if (totalBytes > 250 * 1024 * 1024) throw new Error("The update is larger than the allowed download size.");
-    partBuffers.push(buffer);
-    if (tray) tray.setToolTip(`Nyx update: downloaded part ${i + 1} of ${manifest.parts.length}`);
-  }
-  const installer = Buffer.concat(partBuffers);
-  const digest = crypto.createHash("sha256").update(installer).digest("hex");
-  if (digest.toLowerCase() !== manifest.sha256.toLowerCase()) throw new Error("The installer checksum didn't match. The download was discarded.");
-  const installerPath = path.join(updateDir, manifest.fileName);
+  const installerPath = path.join(updateDir, installerAsset.name);
   fs.writeFileSync(installerPath, installer);
   const result = await dialog.showMessageBox({
     type: "info", title: "Nyx is ready to update",
-    message: `Nyx ${manifest.version} has been downloaded and verified.`,
+    message: `Nyx ${version} has been downloaded and verified.`,
     detail: "Nyx will close and the installer will open. Your saved settings and game progress are kept.",
     buttons: ["Install and restart", "Install later"], defaultId: 0, cancelId: 1
   });
-  if (result.response !== 0) {
-    shell.showItemInFolder(installerPath);
-    return;
-  }
+  if (result.response !== 0) { shell.showItemInFolder(installerPath); return; }
   pendingInstallerPath = installerPath;
   isQuitting = true;
   app.quit();
