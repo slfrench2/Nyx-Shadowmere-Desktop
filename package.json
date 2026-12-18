@@ -3,11 +3,11 @@
   "version": "1.2.0",
   "private": true,
   "author": "Shadowmere",
-  "description": "Nyx \u00b7 Shadowmere animated Windows desktop dragon companion",
+  "description": "Nyx · Shadowmere animated Windows desktop dragon companion",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis",
+    "dist": "electron-builder --win nsis --publish never",
     "dist:portable": "electron-builder --win zip",
     "release:parts": "node create-release-parts.cjs"
   },
