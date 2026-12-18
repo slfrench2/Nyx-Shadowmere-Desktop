@@ -190,7 +190,7 @@ ipcMain.handle("nyx:open-main", () => { showMain(); return true; });
 ipcMain.handle("nyx:open-voice-settings", () => { openVoiceSettings(); return true; });
 ipcMain.handle("nyx:hide-companion", () => { companionWindow?.hide(); return true; });
 ipcMain.handle("nyx:get-settings", () => readSettings());
-ipcMain.handle("nyx:set-voice", (_e, enabled) => { writeSettings({ voiceEnabled: !!enabled }); return true; });
+ipcMain.handle("nyx:set-voice", (_e, enabled) => { const value = !!enabled; writeSettings({ voiceEnabled: value }); for (const win of [companionWindow, voiceSettingsWindow]) if (win && !win.isDestroyed()) win.webContents.send("nyx:voice-setting", value); return true; });
 ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); for (const win of [companionWindow, voiceSettingsWindow]) if (win && !win.isDestroyed()) win.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
 ipcMain.handle("nyx:elevenlabs-status", () => ({ configured: !!readElevenKey(), secureStorage: safeStorage.isEncryptionAvailable() }));
 ipcMain.handle("nyx:elevenlabs-save-key", async (_e, key) => {
