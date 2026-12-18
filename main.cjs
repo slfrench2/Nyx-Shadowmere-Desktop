@@ -1,0 +1,155 @@
+/* global process, __dirname, URL, setTimeout, clearTimeout, setInterval, clearInterval, fetch, console, Buffer */
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
+
+const APP_URL = process.env.NYX_URL || "https://nyx-shadowmere-c1543138.base44.app/";
+let mainWindow, companionWindow, tray, isQuitting = false, wanderTimer, moveTimer, currentMove = null, updateCheckRunning = false, pendingInstallerPath = null;
+const UPDATE_MANIFEST_URL = "https://nyx-shadowmere-c1543138.base44.app/nyx-updates/latest.json";
+const CURRENT_VERSION = require("./package.json").version;
+const settingsPath = path.join(app.getPath("userData"), "nyx-settings.json");
+const defaults = { minimizeToTray: true, showCompanionOnLaunch: true, wandering: true, voiceEnabled: false, voiceSettings: { voiceName: "", rate: 0.92, pitch: 1.22, volume: 0.82 }, launchAtLogin: false };
+function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsPath, "utf8")) }; } catch { return { ...defaults }; } }
+function writeSettings(patch) { const next = { ...readSettings(), ...patch }; fs.mkdirSync(path.dirname(settingsPath), { recursive: true }); fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2)); return next; }
+function normalizeVoiceSettings(value = {}) { return { voiceName: typeof value.voiceName === "string" ? value.voiceName.slice(0, 160) : "", rate: Math.min(1.35, Math.max(0.65, Number(value.rate) || 0.92)), pitch: Math.min(1.6, Math.max(0.7, Number(value.pitch) || 1.22)), volume: Math.min(1, Math.max(0.1, Number(value.volume) || 0.82)) }; }
+function appUrl(route = "/") { const base = process.env.NYX_URL || readSettings().url || APP_URL; const parsed = new URL(base); if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") throw new Error("Nyx must load from a trusted HTTPS address."); return new URL(route, parsed).toString(); }
+function secureWindow(win, trustedOrigin) {
+  win.webContents.setWindowOpenHandler(({ url }) => { try { if (new URL(url).origin !== trustedOrigin) shell.openExternal(url); } catch { /* Ignore malformed external targets. */ } return { action: "deny" }; });
+  win.webContents.on("will-navigate", (event, target) => { let origin; try { origin = new URL(target).origin; } catch { event.preventDefault(); return; } if (origin !== trustedOrigin) { event.preventDefault(); shell.openExternal(target); } });
+}
+function showMain() { if (!mainWindow || mainWindow.isDestroyed()) makeWindow(); else { mainWindow.show(); mainWindow.focus(); } }
+function makeWindow() {
+  mainWindow = new BrowserWindow({ width: 1440, height: 940, minWidth: 900, minHeight: 650, backgroundColor: "#0d0b13", title: "Nyx · Shadowmere", autoHideMenuBar: true, show: false, webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const target = appUrl("/"); secureWindow(mainWindow, new URL(target).origin); mainWindow.loadURL(target); mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.on("close", e => { if (!isQuitting && readSettings().minimizeToTray) { e.preventDefault(); mainWindow.hide(); } });
+}
+function displays() { return screen.getAllDisplays().map(d => d.workArea).filter(a => a.width > 260 && a.height > 250); }
+function stopWandering() { clearTimeout(wanderTimer); clearInterval(moveTimer); wanderTimer = moveTimer = null; currentMove = null; companionWindow?.webContents.send("nyx:flight-state", false); }
+function scheduleWander(delay = 7000 + Math.random() * 9000) {
+  clearTimeout(wanderTimer); if (!readSettings().wandering || !companionWindow || companionWindow.isDestroyed()) return;
+  wanderTimer = setTimeout(beginWander, delay);
+}
+function beginWander() {
+  if (!companionWindow || companionWindow.isDestroyed() || !readSettings().wandering) return scheduleWander();
+  const areas = displays(); if (!areas.length) return scheduleWander();
+  const area = areas[Math.floor(Math.random() * areas.length)]; const [sx, sy] = companionWindow.getPosition();
+  const maxX = area.x + area.width - 350, maxY = area.y + area.height - 400;
+  const tx = Math.round(area.x + 12 + Math.random() * Math.max(1, maxX - area.x - 12));
+  const ty = Math.round(area.y + 12 + Math.random() * Math.max(1, maxY - area.y - 12));
+  const duration = Math.max(2200, Math.hypot(tx - sx, ty - sy) / 95 * 1000); const start = Date.now();
+  currentMove = { sx, sy, tx, ty, start, duration }; companionWindow.webContents.send("nyx:flight-state", true);
+  clearInterval(moveTimer); moveTimer = setInterval(() => {
+    if (!companionWindow || companionWindow.isDestroyed() || !currentMove) return stopWandering();
+    const p = Math.min(1, (Date.now() - start) / duration); const ease = p < .5 ? 2*p*p : 1 - Math.pow(-2*p+2,2)/2;
+    companionWindow.setPosition(Math.round(sx + (tx-sx)*ease), Math.round(sy + (ty-sy)*ease));
+    if (p >= 1) { clearInterval(moveTimer); moveTimer = null; currentMove = null; companionWindow.webContents.send("nyx:flight-state", false); scheduleWander(9000 + Math.random()*17000); }
+  }, 40);
+}
+function makeCompanion() {
+  if (companionWindow && !companionWindow.isDestroyed()) { companionWindow.show(); companionWindow.webContents.send("nyx:say", "I'm right here!"); return; }
+  const area = screen.getPrimaryDisplay().workArea;
+  companionWindow = new BrowserWindow({ width: 340, height: 390, x: area.x + area.width - 360, y: area.y + 26, frame: false, transparent: true, backgroundColor: "#00000000", hasShadow: false, alwaysOnTop: true, resizable: false, movable: true, skipTaskbar: true, show: false, webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  companionWindow.setAlwaysOnTop(true, "floating"); companionWindow.loadFile(path.join(__dirname, "companion.html")); companionWindow.once("ready-to-show", () => { companionWindow.showInactive(); scheduleWander(11000); });
+  companionWindow.on("closed", () => { stopWandering(); companionWindow = null; });
+}
+function toggleWandering(enabled) { writeSettings({ wandering: enabled }); if (enabled && companionWindow) scheduleWander(1500); else stopWandering(); }
+function compareVersions(a, b) {
+  const pa = String(a).split(".").map(Number), pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return Math.sign(d); }
+  return 0;
+}
+function allowedDownloadUrl(value) {
+  const u = new URL(value);
+  return u.protocol === "https:" && (u.hostname === "media.base44.com" || u.hostname === "nyx-shadowmere-c1543138.base44.app");
+}
+async function checkForUpdates({ silent = false } = {}) {
+  if (updateCheckRunning) return;
+  updateCheckRunning = true;
+  try {
+    const response = await fetch(UPDATE_MANIFEST_URL, { headers: { "cache-control": "no-cache" } });
+    if (!response.ok) throw new Error(`Update check failed (HTTP ${response.status}).`);
+    const manifest = await response.json();
+    if (!manifest || manifest.enabled === false || !/^\d+\.\d+\.\d+$/.test(manifest.version || "") || !Array.isArray(manifest.parts)) {
+      if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: "Nyx is already running the latest available version." });
+      return;
+    }
+    if (compareVersions(manifest.version, CURRENT_VERSION) <= 0) {
+      if (!silent) dialog.showMessageBox({ type: "info", title: "Nyx is up to date", message: `You're running Nyx ${CURRENT_VERSION}. No update is available.` });
+      return;
+    }
+    const answer = await dialog.showMessageBox({
+      type: "info", title: "A new Nyx is waiting!",
+      message: `Nyx ${manifest.version} is available.`,
+      detail: manifest.releaseNotes || "A new version of Shadowmere is ready to install.",
+      buttons: ["Download and install", "Later"], defaultId: 0, cancelId: 1
+    });
+    if (answer.response !== 0) return;
+    await downloadAndInstallUpdate(manifest);
+  } catch (error) {
+    console.error("Nyx update check:", error);
+    if (!silent) dialog.showMessageBox({ type: "error", title: "Couldn't check for updates", message: "Nyx couldn't reach the update service.", detail: error.message });
+  } finally { updateCheckRunning = false; }
+}
+async function downloadAndInstallUpdate(manifest) {
+  if (!manifest.parts.length || manifest.parts.length > 20 || !/^[a-f0-9]{64}$/i.test(manifest.sha256 || "") || !/^[\w.-]+\.exe$/i.test(manifest.fileName || "")) {
+    throw new Error("The update manifest is incomplete or invalid.");
+  }
+  const updateDir = path.join(app.getPath("temp"), "nyx-shadowmere-update");
+  fs.mkdirSync(updateDir, { recursive: true });
+  const partBuffers = [];
+  let totalBytes = 0;
+  for (let i = 0; i < manifest.parts.length; i++) {
+    const part = manifest.parts[i];
+    if (!part || !allowedDownloadUrl(part.url)) throw new Error("The update contains an untrusted download address.");
+    const response = await fetch(part.url);
+    if (!allowedDownloadUrl(response.url)) throw new Error("The update download redirected to an untrusted address.");
+    if (!response.ok) throw new Error(`Download part ${i + 1} failed (HTTP ${response.status}).`);
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (part.size && buffer.length !== part.size) throw new Error(`Download part ${i + 1} failed its size check.`);
+    totalBytes += buffer.length;
+    if (totalBytes > 250 * 1024 * 1024) throw new Error("The update is larger than the allowed download size.");
+    partBuffers.push(buffer);
+    if (tray) tray.setToolTip(`Nyx update: downloaded part ${i + 1} of ${manifest.parts.length}`);
+  }
+  const installer = Buffer.concat(partBuffers);
+  const digest = crypto.createHash("sha256").update(installer).digest("hex");
+  if (digest.toLowerCase() !== manifest.sha256.toLowerCase()) throw new Error("The installer checksum didn't match. The download was discarded.");
+  const installerPath = path.join(updateDir, manifest.fileName);
+  fs.writeFileSync(installerPath, installer);
+  const result = await dialog.showMessageBox({
+    type: "info", title: "Nyx is ready to update",
+    message: `Nyx ${manifest.version} has been downloaded and verified.`,
+    detail: "Nyx will close and the installer will open. Your saved settings and game progress are kept.",
+    buttons: ["Install and restart", "Install later"], defaultId: 0, cancelId: 1
+  });
+  if (result.response !== 0) {
+    shell.showItemInFolder(installerPath);
+    return;
+  }
+  pendingInstallerPath = installerPath;
+  isQuitting = true;
+  app.quit();
+}
+function makeTray() {
+  let icon = nativeImage.createFromPath(path.join(__dirname, "nyx-icon.png")); if (icon.isEmpty()) icon = nativeImage.createEmpty(); tray = new Tray(icon.resize({ width: 16, height: 16 })); tray.setToolTip("Nyx · Shadowmere");
+  const s = readSettings(); tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open Shadowmere", click: showMain }, { label: "Show Nyx on desktop", click: makeCompanion },
+    { label: "Check for Nyx updates…", click: () => checkForUpdates({ silent: false }) },
+    { label: "Wander around desktop", type: "checkbox", checked: s.wandering, click: item => toggleWandering(item.checked) },
+    { label: "Nyx can speak", type: "checkbox", checked: s.voiceEnabled, click: item => { writeSettings({ voiceEnabled: item.checked }); companionWindow?.webContents.send("nyx:voice-setting", item.checked); if (item.checked) companionWindow?.webContents.send("nyx:say", "My voice is awake!"); } },
+    { label: "Show Nyx when Windows starts", type: "checkbox", checked: s.launchAtLogin, click: item => { writeSettings({ launchAtLogin: item.checked }); app.setLoginItemSettings({ openAtLogin: item.checked }); } },
+    { label: "Minimize main window to tray", type: "checkbox", checked: s.minimizeToTray, click: item => writeSettings({ minimizeToTray: item.checked }) },
+    { type: "separator" }, { label: "Quit Nyx", click: () => { isQuitting = true; app.quit(); } }
+  ])); tray.on("double-click", showMain);
+}
+app.whenReady().then(() => { app.setAppUserModelId("com.shadowmere.nyx"); const s = readSettings(); app.setLoginItemSettings({ openAtLogin: !!s.launchAtLogin }); makeWindow(); makeTray(); if (s.showCompanionOnLaunch) makeCompanion(); app.on("activate", showMain); setTimeout(() => checkForUpdates({ silent: true }), 15000); });
+ipcMain.handle("nyx:show-companion", () => { makeCompanion(); return true; });
+ipcMain.handle("nyx:open-main", () => { showMain(); return true; });
+ipcMain.handle("nyx:hide-companion", () => { companionWindow?.hide(); return true; });
+ipcMain.handle("nyx:get-settings", () => readSettings());
+ipcMain.handle("nyx:set-voice", (_e, enabled) => { writeSettings({ voiceEnabled: !!enabled }); return true; });
+ipcMain.handle("nyx:set-voice-settings", (_e, settings) => { const voiceSettings = normalizeVoiceSettings(settings); writeSettings({ voiceSettings }); companionWindow?.webContents.send("nyx:voice-settings", voiceSettings); return voiceSettings; });
+app.on("before-quit", () => { isQuitting = true; stopWandering(); if (pendingInstallerPath) { const child = spawn(pendingInstallerPath, [], { detached: true, stdio: "ignore" }); child.unref(); pendingInstallerPath = null; } });
+app.on("window-all-closed", () => { /* Tray keeps Nyx available until Quit is selected. */ });
