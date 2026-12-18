@@ -13,7 +13,7 @@ const settingsPath = path.join(app.getPath("userData"), "nyx-settings.json");
 const defaults = { minimizeToTray: true, showCompanionOnLaunch: true, wandering: true, voiceEnabled: false, voiceSettings: { voiceName: "", rate: 0.92, pitch: 1.22, volume: 0.82 }, launchAtLogin: false };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsPath, "utf8")) }; } catch { return { ...defaults }; } }
 function writeSettings(patch) { const next = { ...readSettings(), ...patch }; fs.mkdirSync(path.dirname(settingsPath), { recursive: true }); fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2)); return next; }
-function normalizeVoiceSettings(value = {}) { return { voiceName: typeof value.voiceName === "string" ? value.voiceName.slice(0, 160) : "", rate: Math.min(1.35, Math.max(0.65, Number(value.rate) || 0.92)), pitch: Math.min(1.6, Math.max(0.7, Number(value.pitch) || 1.22)), volume: Math.min(1, Math.max(0.1, Number(value.volume) || 0.82)) }; }
+function normalizeVoiceSettings(value = {}) { return { voiceName: typeof value.voiceName === "string" ? value.voiceName.slice(0, 160) : "", engine: value.engine === "elevenlabs" ? "elevenlabs" : "system", elevenVoiceId: typeof value.elevenVoiceId === "string" ? value.elevenVoiceId.slice(0, 100) : "", rate: Math.min(1.35, Math.max(0.65, Number(value.rate) || 0.92)), pitch: Math.min(1.6, Math.max(0.7, Number(value.pitch) || 1.22)), volume: Math.min(1, Math.max(0.1, Number(value.volume) || 0.82)) }; }
 const elevenKeyPath = path.join(app.getPath("userData"), "elevenlabs-key.bin");
 function readElevenKey() {
   try {
